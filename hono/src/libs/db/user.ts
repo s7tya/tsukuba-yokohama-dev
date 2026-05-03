@@ -1,7 +1,7 @@
 import { D1Database } from "@cloudflare/workers-types";
 import { D1QB, Primitive } from "workers-qb";
 
-export type Visibility = "public" | "private" | "internal";
+export type Visibility = "public" | "private" | "internal" | "friends";
 
 interface DBUser {
   id: string;
@@ -135,7 +135,7 @@ export const insertUser = async (
   screenName: string,
   name: string,
   message: string,
-  visibility: "public" | "private" | "internal",
+  visibility: "public" | "private" | "internal" | "friends",
   listed: boolean,
   displaysPast: boolean,
   hashedToken: string,
@@ -173,7 +173,7 @@ export const updateUser = async (
     screenName?: string;
     name?: string;
     message?: string;
-    visibility?: "public" | "private" | "internal";
+    visibility?: "public" | "private" | "internal" | "friends";
     listed?: boolean;
     displaysPast?: boolean;
     hashedToken?: string;

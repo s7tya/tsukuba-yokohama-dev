@@ -5,6 +5,13 @@ import { v4 as uuidv4 } from "uuid";
 
 import { fetchUser, updateUser } from "../libs/db/user";
 import {
+  acceptFriendRequest,
+  fetchFriendRequests,
+  fetchFriends,
+  rejectFriendRequest,
+  removeFriend,
+} from "../libs/db/friend";
+import {
   authMiddleware,
   getIdToken,
   hashToken,
@@ -38,9 +45,13 @@ const patchParamSchema = z.object({
     .optional(),
   name: z.string().optional(),
   message: z.string().optional(),
-  visibility: z.enum(["public", "private", "internal"]).optional(),
+  visibility: z.enum(["public", "private", "internal", "friends"]).optional(),
   listed: z.boolean().optional(),
   displaysPast: z.boolean().optional(),
+});
+
+const userIdParamSchema = z.object({
+  userId: z.string().uuid(),
 });
 
 usersMeProtected.patch(
@@ -94,3 +105,54 @@ usersMeProtected.get("/token", authMiddleware(true, "cookie"), async (c) => {
   setCookieToken(c, newIdToken);
   return c.text(newIdToken);
 });
+
+usersMeProtected.get("/friends", authMiddleware(true, "cookie"), async (c) => {
+  const userId = c.get("userId");
+  const [requests, friends] = await Promise.all([
+    fetchFriendRequests(userId, c.env.DB),
+    fetchFriends(userId, c.env.DB),
+  ]);
+  return c.json({ requests, friends });
+});
+
+usersMeProtected.post(
+  "/friend-requests/:userId/accept",
+  authMiddleware(true, "cookie"),
+  zValidator("param", userIdParamSchema),
+  async (c) => {
+    const receiverId = c.get("userId");
+    const { userId } = c.req.valid("param");
+    const accepted = await acceptFriendRequest(receiverId, userId, c.env.DB);
+    if (!accepted) {
+      return c.json(
+        { error: "Friend request not found", type: "FRIEND_REQUEST_NOT_FOUND" },
+        404
+      );
+    }
+    return c.json({ ok: true });
+  }
+);
+
+usersMeProtected.delete(
+  "/friend-requests/:userId",
+  authMiddleware(true, "cookie"),
+  zValidator("param", userIdParamSchema),
+  async (c) => {
+    const receiverId = c.get("userId");
+    const { userId } = c.req.valid("param");
+    await rejectFriendRequest(receiverId, userId, c.env.DB);
+    return c.json({ ok: true });
+  }
+);
+
+usersMeProtected.delete(
+  "/friends/:userId",
+  authMiddleware(true, "cookie"),
+  zValidator("param", userIdParamSchema),
+  async (c) => {
+    const myUserId = c.get("userId");
+    const { userId } = c.req.valid("param");
+    await removeFriend(myUserId, userId, c.env.DB);
+    return c.json({ ok: true });
+  }
+);

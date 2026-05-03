@@ -6,6 +6,11 @@ import { UserWithCheckin, fetchAllUsers, fetchUser } from "../libs/db/user";
 import { fetchCheckins } from "../libs/db/checkin";
 import { authMiddleware } from "../libs/token";
 import {
+  fetchFriendIds,
+  fetchFriendshipStatus,
+  sendFriendRequest,
+} from "../libs/db/friend";
+import {
   Bindings,
   getIP,
   getNow,
@@ -13,18 +18,46 @@ import {
   screenNameRegexStr,
 } from "../libs/utils";
 
-const app = new Hono<{ Bindings: Bindings }>();
+const app = new Hono<{
+  Bindings: Bindings;
+  Variables: {
+    userId: string | null;
+  };
+}>();
 
 const getParamSchema = z.object({
   atScreenName: z.string().regex(new RegExp(`^@${screenNameRegexStr}$`)),
 });
 
-const isVisible = (visibility: string, ip: string) => {
+const isVisible = (
+  visibility: string,
+  ip: string,
+  authorized: boolean,
+  friend: boolean
+) => {
   const isInternal = isInternalIP(ip);
-  return visibility === "public" || (isInternal && visibility === "internal");
+  return (
+    authorized ||
+    visibility === "public" ||
+    (isInternal && visibility === "internal") ||
+    (friend && visibility === "friends")
+  );
 };
 
-app.get("/", async (c) => {
+const hidePrivateFields = (user: UserWithCheckin) => ({
+  ...user,
+  message: "",
+  displaysPast: false,
+  latestLocationId: null,
+  isVisible: false,
+});
+
+type ListedUser =
+  | ReturnType<typeof hidePrivateFields>
+  | (UserWithCheckin & { isVisible: boolean });
+
+app.get("/", authMiddleware(false, "cookie"), async (c) => {
+  const viewerId = c.get("userId");
   const { year, month, day, hours } = getNow();
   const results = await fetchAllUsers(c.env.DB, {
     year,
@@ -34,21 +67,62 @@ app.get("/", async (c) => {
   });
 
   const ip = getIP(c);
-  const filteredResults = results.filter((user) =>
-    isVisible(user.visibility, ip)
-  );
+  const friendIds = viewerId
+    ? await fetchFriendIds(viewerId, c.env.DB)
+    : new Set<string>();
 
-  const users: Record<string, UserWithCheckin> = {};
-  for (const result of filteredResults) {
+  const users: Record<string, ListedUser> = {};
+  for (const result of results) {
+    const visible = isVisible(
+      result.visibility,
+      ip,
+      viewerId === result.id,
+      friendIds.has(result.id)
+    );
+    if (!visible && (!viewerId || result.visibility !== "friends")) {
+      continue;
+    }
+    const user = visible
+      ? { ...result, isVisible: true }
+      : hidePrivateFields(result);
     if (
-      !users[result.id]?.latestLocationId ||
-      users[result.id].latestLocationId === "others"
+      !users[user.id]?.latestLocationId ||
+      users[user.id].latestLocationId === "others"
     ) {
-      users[result.id] = result;
+      users[user.id] = user;
     }
   }
   return c.json(Object.values(users));
 });
+
+app.post(
+  "/:atScreenName/friend-request",
+  authMiddleware(true, "cookie"),
+  zValidator("param", getParamSchema),
+  async (c) => {
+    const requesterId = c.get("userId");
+    const { atScreenName } = c.req.valid("param");
+    const screenName = atScreenName.slice(1);
+    const user = await fetchUser(
+      { type: "screen_name", value: screenName },
+      c.env.DB
+    );
+    if (!user) {
+      return c.json({ error: "User not found", type: "USER_NOT_FOUND" }, 404);
+    }
+    if (!requesterId || requesterId === user.id) {
+      return c.json({ error: "Forbidden", type: "FORBIDDEN" }, 403);
+    }
+
+    await sendFriendRequest(requesterId, user.id, c.env.DB);
+    const friendshipStatus = await fetchFriendshipStatus(
+      requesterId,
+      user.id,
+      c.env.DB
+    );
+    return c.json({ friendshipStatus });
+  }
+);
 
 app.get(
   "/:atScreenName",
@@ -68,8 +142,33 @@ app.get(
       return c.json({ error: "User not found", type: "USER_NOT_FOUND" }, 404);
     }
 
+    const friendshipStatus = await fetchFriendshipStatus(
+      userId,
+      user.id,
+      c.env.DB
+    );
     const authorized = userId === user.id;
-    if (!authorized && !isVisible(user.visibility, getIP(c))) {
+    const visible = isVisible(
+      user.visibility,
+      getIP(c),
+      authorized,
+      friendshipStatus === "friend"
+    );
+    if (!visible && user.visibility === "friends" && userId) {
+      return c.json({
+        id: user.id,
+        screenName: user.screenName,
+        name: user.name,
+        message: "",
+        visibility: user.visibility,
+        listed: user.listed,
+        displaysPast: false,
+        checkins: [],
+        isVisible: false,
+        friendshipStatus,
+      });
+    }
+    if (!visible) {
       return c.json({ error: "Forbidden", type: "FORBIDDEN" }, 403);
     }
 
@@ -77,7 +176,7 @@ app.get(
     const { year, month, day, hours } = getNow();
     const options = user.displaysPast ? {} : { year, month, day, hours };
     const checkins = await fetchCheckins(user.id, options, c.env.DB);
-    return c.json({ ...user, checkins });
+    return c.json({ ...user, checkins, isVisible: true, friendshipStatus });
   }
 );
 

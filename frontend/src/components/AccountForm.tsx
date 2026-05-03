@@ -1,10 +1,15 @@
 import styled from "@emotion/styled";
 import { useEffect, useState } from "react";
 import {
+  acceptFriendRequest,
   createUser,
+  fetchFriendsData,
+  type FriendUser,
   fetchUserMe,
   postSignin,
   postSignout,
+  rejectFriendRequest,
+  removeFriend,
   updateUser,
 } from "../libs/api";
 
@@ -113,6 +118,74 @@ const Button = styled.button`
   }
 `;
 
+const SocialSection = styled.section`
+  margin-top: 24px;
+`;
+
+const SocialList = styled.ul`
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0 0 0;
+  padding: 0;
+  list-style: none;
+`;
+
+const SocialItem = styled.li`
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: 6px 0;
+  border-bottom: 1px solid #eee;
+
+  @media screen and (width < 600px) {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 8px;
+  }
+`;
+
+const SocialLink = styled.a`
+  color: inherit;
+  text-decoration: none;
+  text-underline-offset: 4px;
+
+  &:hover {
+    text-decoration: underline;
+  }
+`;
+
+const SmallButtons = styled.div`
+  display: flex;
+  gap: 8px;
+
+  @media screen and (width < 600px) {
+    width: 100%;
+  }
+`;
+
+const SmallButton = styled(Button)`
+  width: auto;
+  min-width: 96px;
+  padding: 4px 12px;
+
+  @media screen and (width < 600px) {
+    width: 100%;
+  }
+`;
+
+const EmptyText = styled.p`
+  color: #666;
+  margin: 8px 0 0 0;
+`;
+
+const SocialUserLink = ({ user }: { user: FriendUser }) => (
+  <SocialLink href={`/@${user.screenName}`}>
+    {user.name}（@{user.screenName}）
+  </SocialLink>
+);
+
 const AccountForm = () => {
   const [registered, setRegistered] = useState<
     "registered" | "unregistered" | "loading"
@@ -122,16 +195,27 @@ const AccountForm = () => {
   const [name, setName] = useState("");
   const [message, setMessage] = useState("");
   const [visibility, setVisibility] = useState<
-    "public" | "private" | "internal"
+    "public" | "private" | "internal" | "friends"
   >("public");
   const [displaysPast, setDisplaysPast] = useState(true);
   const [listed, setListed] = useState(false);
   const [token, setToken] = useState("");
+  const [friendRequests, setFriendRequests] = useState<FriendUser[]>([]);
+  const [friends, setFriends] = useState<FriendUser[]>([]);
+
+  const reloadFriendsData = async () => {
+    const result = await fetchFriendsData();
+    if (result.type === "success") {
+      setFriendRequests(result.value.requests);
+      setFriends(result.value.friends);
+    }
+  };
 
   const register = async () => {
     const result = await createUser(screenName, name);
     if (result.type === "success") {
       setRegistered("registered");
+      reloadFriendsData();
     } else {
       if (result.subtype === "ID_ALREADY_USED") {
         alert("指定された ID は既に使用されています");
@@ -183,6 +267,7 @@ const AccountForm = () => {
       setDisplaysPast(user.displaysPast);
       setListed(user.listed);
       setToken("");
+      reloadFriendsData();
     } else {
       alert("サインインに失敗しました");
     }
@@ -198,6 +283,8 @@ const AccountForm = () => {
     const result = await postSignout();
     if (result.type === "success") {
       setRegistered("unregistered");
+      setFriendRequests([]);
+      setFriends([]);
     } else {
       alert("サインアウトに失敗しました");
     }
@@ -215,6 +302,7 @@ const AccountForm = () => {
         setVisibility(user.visibility);
         setDisplaysPast(user.displaysPast);
         setListed(user.listed);
+        reloadFriendsData();
       } else {
         setRegistered("unregistered");
       }
@@ -292,6 +380,15 @@ const AccountForm = () => {
                             />
                             学内限定
                           </label>
+                          <label>
+                            <input
+                              type="radio"
+                              name="visibility"
+                              checked={visibility === "friends"}
+                              onChange={() => setVisibility("friends")}
+                            />
+                            フレンド限定
+                          </label>
                         </div>
                         <div>
                           <label>
@@ -325,6 +422,79 @@ const AccountForm = () => {
                 <Button onClick={regenerateToken}>トークン再生成</Button>
                 <Button onClick={signout}>サインアウト</Button>
               </Buttons>
+              <SocialSection>
+                <H2>フレンドリクエスト</H2>
+                {friendRequests.length > 0 ? (
+                  <SocialList>
+                    {friendRequests.map((user) => (
+                      <SocialItem key={user.id}>
+                        <SocialUserLink user={user} />
+                        <SmallButtons>
+                          <SmallButton
+                            onClick={async () => {
+                              const result = await acceptFriendRequest(user.id);
+                              if (result.type === "success") {
+                                reloadFriendsData();
+                              } else {
+                                alert("承認に失敗しました");
+                              }
+                            }}
+                          >
+                            承認
+                          </SmallButton>
+                          <SmallButton
+                            onClick={async () => {
+                              const result = await rejectFriendRequest(user.id);
+                              if (result.type === "success") {
+                                reloadFriendsData();
+                              } else {
+                                alert("拒否に失敗しました");
+                              }
+                            }}
+                          >
+                            拒否
+                          </SmallButton>
+                        </SmallButtons>
+                      </SocialItem>
+                    ))}
+                  </SocialList>
+                ) : (
+                  <EmptyText>届いている申請はありません</EmptyText>
+                )}
+              </SocialSection>
+              <SocialSection>
+                <H2>フレンドリスト</H2>
+                {friends.length > 0 ? (
+                  <SocialList>
+                    {friends.map((user) => (
+                      <SocialItem key={user.id}>
+                        <SocialUserLink user={user} />
+                        <SmallButtons>
+                          <SmallButton
+                            onClick={async () => {
+                              const ok =
+                                window.confirm("フレンドを削除しますか？");
+                              if (!ok) {
+                                return;
+                              }
+                              const result = await removeFriend(user.id);
+                              if (result.type === "success") {
+                                reloadFriendsData();
+                              } else {
+                                alert("フレンドの削除に失敗しました");
+                              }
+                            }}
+                          >
+                            フレンドを削除
+                          </SmallButton>
+                        </SmallButtons>
+                      </SocialItem>
+                    ))}
+                  </SocialList>
+                ) : (
+                  <EmptyText>フレンドはいません</EmptyText>
+                )}
+              </SocialSection>
             </Form>
           ) : (
             <FormWrapper>

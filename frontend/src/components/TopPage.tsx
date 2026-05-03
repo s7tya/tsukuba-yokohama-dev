@@ -137,9 +137,9 @@ const TopPage = () => {
           return (
             <li key={user.id}>
               <ListLink to={`/@${user.screenName}`}>
-                <StatusCircle status={status} />
+                <StatusCircle status={user.isVisible ? status : "limited"} />
                 {user.name}（@{user.screenName}） 現在：
-                {statusText}
+                {user.isVisible ? statusText : "フレンド限定"}
               </ListLink>
             </li>
           );

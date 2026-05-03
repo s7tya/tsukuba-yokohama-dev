@@ -21,7 +21,7 @@ const postParamSchema = z.object({
   screenName: z.string().regex(new RegExp(`^${screenNameRegexStr}$`)),
   name: z.string(),
   message: z.string(),
-  visibility: z.enum(["public", "private", "internal"]),
+  visibility: z.enum(["public", "private", "internal", "friends"]),
   listed: z.boolean(),
   displaysPast: z.boolean(),
 });

@@ -23,18 +23,37 @@ export interface User {
   screenName: string;
   name: string;
   message: string;
-  visibility: "public" | "private" | "internal";
+  visibility: "public" | "private" | "internal" | "friends";
   listed: boolean;
   displaysPast: boolean;
 }
 
 export type UserWithLatestCheckin = User & {
-  latestLocationId: string;
+  latestLocationId: string | null;
+  isVisible: boolean;
 };
 
 export type UserWithCheckins = User & {
   checkins: Checkin[];
+  isVisible: boolean;
+  friendshipStatus:
+    | "self"
+    | "friend"
+    | "request_sent"
+    | "request_received"
+    | "none";
 };
+
+export interface FriendUser {
+  id: string;
+  screenName: string;
+  name: string;
+}
+
+export interface FriendsData {
+  requests: FriendUser[];
+  friends: FriendUser[];
+}
 
 export interface Checkin {
   year: number;
@@ -115,7 +134,7 @@ export const updateUser = async (
   screenName: string,
   name: string,
   message: string,
-  visibility: "public" | "private" | "internal",
+  visibility: "public" | "private" | "internal" | "friends",
   listed: boolean,
   displaysPast: boolean
 ) => {
@@ -173,6 +192,75 @@ export const postSignout = async () => {
       return error();
     }
     return success(undefined);
+  } catch {
+    return error();
+  }
+};
+
+export const fetchFriendsData = async () => {
+  try {
+    const response = await fetch("/api/users/me/friends");
+    if (!response.ok) {
+      return error();
+    }
+    return success((await response.json()) as FriendsData);
+  } catch {
+    return error();
+  }
+};
+
+export const sendFriendRequest = async (screenName: string) => {
+  try {
+    const response = await fetch(`/api/users/@${screenName}/friend-request`, {
+      method: "POST",
+    });
+    if (!response.ok) {
+      return error();
+    }
+    return success(
+      (await response.json()) as {
+        friendshipStatus:
+          | "self"
+          | "friend"
+          | "request_sent"
+          | "request_received"
+          | "none";
+      }
+    );
+  } catch {
+    return error();
+  }
+};
+
+export const acceptFriendRequest = async (userId: string) => {
+  try {
+    const response = await fetch(
+      `/api/users/me/friend-requests/${userId}/accept`,
+      { method: "POST" }
+    );
+    return response.ok ? success(undefined) : error();
+  } catch {
+    return error();
+  }
+};
+
+export const rejectFriendRequest = async (userId: string) => {
+  try {
+    const response = await fetch(`/api/users/me/friend-requests/${userId}`, {
+      method: "DELETE",
+    });
+    return response.ok ? success(undefined) : error();
+  } catch {
+    return error();
+  }
+};
+
+export const removeFriend = async (userId: string) => {
+  try {
+    const response = await fetch(`/api/users/me/friends/${userId}`, {
+      method: "DELETE",
+    });
+    return response.ok ? success(undefined) : error();
   } catch {
     return error();
   }
